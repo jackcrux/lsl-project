@@ -4,6 +4,8 @@ import urllib.parse
 import urllib.request
 import json
 import os
+import time
+import threading
 from discord import app_commands
 from typing import List
 
@@ -27,6 +29,8 @@ with open(CONFIG_FILE, 'r') as f:
 TOKEN = initial_config.get("token", "test")
 GUILD_ID = initial_config.get("guild_id", 0)
 
+should_exit = False
+
 class AClient(discord.Client):
     def __init__(self):
         super().__init__(intents=discord.Intents.default())
@@ -37,9 +41,31 @@ class AClient(discord.Client):
 
     async def on_ready(self):
         print(f"Online and ready as {self.user}.")
+        print(">> Press ENTER in this terminal at any time to initiate shutdown. <<")
 
 client = AClient()
 tree = app_commands.CommandTree(client)
+
+def terminal_shutdown_listener():
+    global should_exit
+    while not should_exit:
+        try:
+            input()
+            if should_exit:
+                break
+                
+            confirm = input("\n[Shutdown] Are you sure you want to shut down the bot? (y/n): ").strip().lower()
+            if confirm in ('y', 'yes'):
+                print("[Shutdown] Confirmed. Closing Discord connection safely...")
+                should_exit = True
+                
+                if client.loop and client.loop.is_running():
+                    asyncio.run_coroutine_threadsafe(client.close(), client.loop)
+                break
+            else:
+                print("[Shutdown] Cancelled. Bot is still running.\n")
+        except EOFError:
+            break
 
 async def sim_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[str]]:
     choices = [app_commands.Choice(name="All Sims", value="ALL")]
@@ -146,11 +172,23 @@ async def cmd_estate_unbanned(interaction: discord.Interaction, input_uuid: str,
 async def cmd_estate_banned(interaction: discord.Interaction, input_uuid: str, sim: str):
     await handle_command_logic(interaction, 'banned', input_uuid, sim)
 
-while True:
+threading.Thread(target=terminal_shutdown_listener, daemon=True).start()
+
+while not should_exit:
     try:
         print("Attempting to launch the Discord bot...")
         client.run(TOKEN)
+    except KeyboardInterrupt:
+        print("\nKeyboardInterrupt detected. Shutting down safely...")
+        should_exit = True
     except Exception as e:
+        if should_exit:
+            break
         print(f"Bot disconnected or failed to start: {e}")
-        print("Retrying script boot in 15 seconds...")
-        time.sleep(15)
+        print("Retrying script boot in 15 seconds... (Press ENTER to cancel and exit)")
+        try:
+            time.sleep(15)
+        except KeyboardInterrupt:
+            should_exit = True
+
+print("Script exited cleanly.")
